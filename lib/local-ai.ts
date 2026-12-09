@@ -5,7 +5,7 @@ type GeneratedTurn = string | Array<{ role?: string; content?: string }>;
 type TextGenerator = (messages: ChatMessage[] | string, options: { max_new_tokens: number; min_new_tokens?: number; do_sample: boolean; temperature?: number; return_full_text?: boolean }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
 type ProgressCallback = (message: string) => void;
 
-const MODEL_ID = "onnx-community/SmolLM2-135M-Instruct-ONNX";
+const MODEL_ID = "onnx-community/SmolLM2-360M-Instruct-ONNX";
 let generatorPromise: Promise<TextGenerator> | null = null;
 
 async function getGenerator(onProgress: ProgressCallback): Promise<TextGenerator> {
@@ -53,6 +53,15 @@ function cleanGeneratedText(value: GeneratedTurn | undefined): string {
     .trim();
 }
 
+function isReadableResult(text: string, action: string): boolean {
+  if (!text) return false;
+  if (action !== "summary" && action !== "draft") return true;
+  const words = text.match(/[\p{L}]{2,}(?:['’\-][\p{L}]+)*/gu) || [];
+  const letters = (text.match(/[\p{L}]/gu) || []).length;
+  const minimumWords = action === "draft" ? 24 : 8;
+  return words.length >= minimumWords && letters / text.length > 0.5;
+}
+
 export async function generateLocal(action: string, context: string, answers: string[], latestAnswer: string, onProgress: ProgressCallback) {
   const generator = await getGenerator(onProgress);
   onProgress("Thinking through your assignment on this device…");
@@ -68,23 +77,34 @@ export async function generateLocal(action: string, context: string, answers: st
   const isDraft = action === "draft";
   const result = await generator(messages, {
     max_new_tokens: isDraft ? 700 : action === "summary" ? 240 : 120,
-    min_new_tokens: isDraft ? 80 : undefined,
-    do_sample: true,
-    temperature: isDraft ? 0.65 : 0.4,
+    min_new_tokens: isDraft ? 100 : action === "summary" ? 40 : undefined,
+    do_sample: isDraft,
+    temperature: isDraft ? 0.45 : undefined,
     return_full_text: false,
   });
   let text = cleanGeneratedText(result[0]?.generated_text);
 
-  if (!text && isDraft) {
-    onProgress("The first attempt came back empty. Trying the draft again…");
-    const retryPrompt = `<|im_start|>system\n${prompts.draft}<|im_end|>\n<|im_start|>user\n${input}\nWrite at least three complete paragraphs now. Start with the title.\n<|im_end|>\n<|im_start|>assistant\n`;
-    const retry = await generator(retryPrompt, { max_new_tokens: 700, min_new_tokens: 80, do_sample: true, temperature: 0.8, return_full_text: false });
+  if (!isReadableResult(text, action) && (isDraft || action === "summary")) {
+    onProgress(`The first ${action} was unclear. Trying again…`);
+    const retryInstruction = isDraft
+      ? "Write at least three connected paragraphs now. Start with a title and use the student's ideas."
+      : "Write a readable summary in 2 to 4 complete sentences using only the student's ideas. Do not output symbols or random characters.";
+    const retryPrompt = `<|im_start|>system\n${prompts[action]}<|im_end|>\n<|im_start|>user\n${input}\n${retryInstruction}<|im_end|>\n<|im_start|>assistant\n`;
+    const retry = await generator(retryPrompt, {
+      max_new_tokens: isDraft ? 700 : 240,
+      min_new_tokens: isDraft ? 100 : 40,
+      do_sample: isDraft,
+      temperature: isDraft ? 0.45 : undefined,
+      return_full_text: false,
+    });
     text = cleanGeneratedText(retry[0]?.generated_text);
   }
 
-  if (!text) throw new Error(isDraft
-    ? "The writing model returned an empty draft. Your notes are still saved. Please try generating again."
-    : "The writing model returned an empty reply. Please try again.");
+  if (!isReadableResult(text, action)) throw new Error(isDraft
+    ? "The writing model couldn’t make a readable draft. Your notes are still saved. Please try again."
+    : action === "summary"
+      ? "The writing model couldn’t make a readable summary. Your recorded thoughts are still saved. Please try again."
+      : "The writing model returned an empty reply. Please try again.");
   return text;
 }
 
