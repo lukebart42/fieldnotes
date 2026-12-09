@@ -5,7 +5,7 @@ type GeneratedTurn = string | Array<{ role?: string; content?: string }>;
 type TextGenerator = (messages: ChatMessage[], options: { max_new_tokens: number; do_sample: boolean; temperature?: number }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
 type ProgressCallback = (message: string) => void;
 
-const MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
+const MODEL_ID = "onnx-community/SmolLM2-135M-Instruct-ONNX";
 let generatorPromise: Promise<TextGenerator> | null = null;
 
 async function getGenerator(onProgress: ProgressCallback): Promise<TextGenerator> {
@@ -42,14 +42,14 @@ export async function generateLocal(action: string, context: string, answers: st
   const generator = await getGenerator(onProgress);
   onProgress("Thinking through your assignment on this device…");
   const input = [
-    `ASSIGNMENT AND COURSE MATERIALS\n${context.slice(0, 14_000)}`,
-    answers.length ? `STUDENT'S INTERVIEW ANSWERS\n${answers.slice(-12).join("\n\n").slice(-8_000)}` : "",
-    latestAnswer ? `LATEST STUDENT ANSWER\n${latestAnswer.slice(0, 2_500)}` : "",
+    `ASSIGNMENT AND COURSE MATERIALS\n${context.slice(0, 6_000)}`,
+    answers.length ? `STUDENT'S INTERVIEW ANSWERS\n${answers.slice(-6).join("\n\n").slice(-3_500)}` : "",
+    latestAnswer ? `LATEST STUDENT ANSWER\n${latestAnswer.slice(0, 1_200)}` : "",
   ].filter(Boolean).join("\n\n---\n\n");
   const result = await generator([
     { role: "system", content: prompts[action] || prompts.question },
     { role: "user", content: input },
-  ], { max_new_tokens: action === "draft" ? 1_200 : 360, do_sample: false, temperature: 0.3 });
+  ], { max_new_tokens: action === "draft" ? 700 : action === "summary" ? 240 : 120, do_sample: false, temperature: 0.3 });
   const generated = result[0]?.generated_text;
   const text = typeof generated === "string" ? generated : generated?.at(-1)?.content || "";
   return text.trim();

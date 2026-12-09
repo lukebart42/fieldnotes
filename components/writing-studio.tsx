@@ -98,16 +98,12 @@ export function WritingStudio() {
 
   async function startInterview() {
     if (!current) return;
-    setError(""); setLoading("analyze");
-    try {
-      const brief = await ai("analyze", current);
-      const first = current.answers.length ? current.answers[0] : { role: "host" as const, text: greeting };
-      persist({ ...current, answers: current.answers.length ? current.answers : [first], brief, status: "interview" });
-      setScreen("interview"); setTranscriptOpen(false);
-      setStatus("Tap the mic when you’re ready to answer");
-      if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(first.text));
-    } catch (e) { setError(friendlyError(e)); }
-    finally { setLoading(""); }
+    setError("");
+    const first = current.answers.length ? current.answers[0] : { role: "host" as const, text: greeting };
+    persist({ ...current, answers: current.answers.length ? current.answers : [first], brief: current.brief || "We’ll use the assignment details and your ideas to guide this conversation.", status: "interview" });
+    setScreen("interview"); setTranscriptOpen(false);
+    setStatus("Tap the mic when you’re ready to answer");
+    if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(first.text));
   }
 
   function connectVoice() {
@@ -225,8 +221,8 @@ export function WritingStudio() {
           {current.files.length > 0 && <div className="file-list">{current.files.map((file) => <div className="file-row" key={file.name}><span className="file-icon">{file.name.split(".").pop()?.toUpperCase()}</span><span className="file-name">{file.name}<small>{(file.size / 1024).toFixed(0)} KB · text ready</small></span><button className="icon-button" onClick={() => removeFile(file.name)} aria-label={`Remove ${file.name}`}><Icon name="x" /></button></div>)}</div>}
         </div>
         <label className="field-label">Something you’ve been thinking <span className="field-hint">optional · notes, questions, a starting point</span><textarea className="notes-textarea" rows={3} value={current.notes} onChange={(e) => renameField("notes", e.target.value)} placeholder="I keep coming back to…" /></label>
-        <div className="setup-bottom"><span className="privacy-note"><Icon name="lock" /> AI runs on this device. First use downloads a model (~570 MB on WebGPU); voice uses your browser’s speech service.</span><button className="primary-button" onClick={() => void startInterview()} disabled={!!loading || (!current.instructions.trim() && current.files.length === 0)}>{loading === "analyze" ? <><span className="spinner" /> {status}</> : <>Start the conversation <Icon name="arrow" /></>}</button></div>
-        {loading === "analyze" && <p className="loading-note">The first model download is large. Keep this tab open; your browser will cache it for next time.</p>}{error && <p className="error-note" role="alert">{error}</p>}
+        <div className="setup-bottom"><span className="privacy-note"><Icon name="lock" /> AI runs on this device. First AI reply downloads a small model (~120 MB); voice uses your browser’s speech service.</span><button className="primary-button" onClick={() => void startInterview()} disabled={!!loading || (!current.instructions.trim() && current.files.length === 0)}>Start the conversation <Icon name="arrow" /></button></div>
+        {error && <p className="error-note" role="alert">{error}</p>}
       </div>
     </section>}
 

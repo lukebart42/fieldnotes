@@ -5,7 +5,7 @@ Fieldnotes is a browser-only writing studio for college assignments. Assignment 
 ## What it does
 
 - Extracts text from PDF, DOCX, TXT, and Markdown files in the browser.
-- Runs a small Qwen3 language model on the device for assignment analysis, interview prompts, summaries, and first drafts.
+- Runs a small SmolLM2 language model on the device for interview prompts, summaries, and first drafts.
 - Offers browser speech recognition and speech synthesis, plus a text-only option.
 - Lets students approve their interview summary before generating a draft.
 - Saves assignments in that browser’s local storage and exports DOCX or print-to-PDF.
@@ -13,7 +13,7 @@ Fieldnotes is a browser-only writing studio for college assignments. Assignment 
 ## Cost and tradeoffs
 
 - GitHub Pages can host a static website at no charge from a public repository on GitHub Free.
-- The language model is downloaded from Hugging Face the first time it is used (about 570 MB on WebGPU), then cached by the browser. It needs a modern browser and works best with WebGPU; the slower WASM fallback may download a larger model file.
+- The language model is downloaded from Hugging Face the first time an AI reply is requested (about 120 MB), then cached by the browser. The app opens the interview without waiting for the model, so students can read the assignment and begin right away.
 - The small local model is less capable than a hosted large model, and quality/speed depend on the visitor’s device.
 - Browser speech recognition support varies. The browser may use its own speech service; Fieldnotes does not send voice recordings to an app backend.
 - Data stays in that browser. It is not synced between devices and can be lost if browser storage is cleared.
@@ -51,7 +51,7 @@ Document extraction and local-model inference happen in the browser. The model f
 ## Project details
 
 - Next.js static export, TypeScript, and CSS.
-- `@huggingface/transformers` with `onnx-community/Qwen3-0.6B-ONNX` for on-device text generation.
+- `@huggingface/transformers` with `onnx-community/SmolLM2-135M-Instruct-ONNX` for on-device text generation.
 - `pdfjs-dist` and Mammoth for in-browser document extraction.
 - `docx` for browser-side Word exports.
 - No backend routes, API keys, database, or paid inference service.
