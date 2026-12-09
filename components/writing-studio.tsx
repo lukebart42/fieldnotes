@@ -11,7 +11,8 @@ type Assignment = {
   answers: Answer[]; summary: string; paper: string; updatedAt: number; status: "setup" | "interview" | "summary" | "draft";
 };
 type Screen = "home" | "setup" | "interview" | "summary" | "draft";
-type BrowserRecognition = { lang: string; continuous: boolean; interimResults: boolean; onstart: (() => void) | null; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: ((event: { error: string }) => void) | null; onend: (() => void) | null; start(): void; stop(): void };
+type BrowserRecognitionResult = ArrayLike<{ transcript: string }> & { isFinal: boolean };
+type BrowserRecognition = { lang: string; continuous: boolean; interimResults: boolean; onstart: (() => void) | null; onresult: ((event: { results: ArrayLike<BrowserRecognitionResult>; resultIndex?: number }) => void) | null; onerror: ((event: { error: string }) => void) | null; onend: (() => void) | null; start(): void; stop(): void };
 type RecognitionConstructor = new () => BrowserRecognition;
 
 const STORAGE_KEY = "fieldnotes.assignments.v1";
@@ -32,8 +33,12 @@ export function WritingStudio() {
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState("");
   const [voiceConnected, setVoiceConnected] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState("");
   const [activeSpeaker, setActiveSpeaker] = useState<"host" | "you" | null>(null);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
+  const voiceSessionActiveRef = useRef(false);
+  const voiceSubmitOnEndRef = useRef(false);
+  const voiceTranscriptRef = useRef("");
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -57,13 +62,17 @@ export function WritingStudio() {
   }, []);
 
   const disconnectVoice = useCallback(() => {
+    voiceSessionActiveRef.current = false;
+    voiceSubmitOnEndRef.current = false;
     recognitionRef.current?.stop(); recognitionRef.current = null;
+    voiceTranscriptRef.current = ""; setVoiceDraft("");
     setVoiceConnected(false); setActiveSpeaker(null);
     setStatus("Paused · tap the mic when you’re ready");
     if (typeof window !== "undefined") window.speechSynthesis.cancel();
   }, []);
 
   useEffect(() => () => {
+    voiceSessionActiveRef.current = false;
     recognitionRef.current?.stop();
     if (typeof window !== "undefined") window.speechSynthesis.cancel();
   }, []);
@@ -110,18 +119,66 @@ export function WritingStudio() {
     const speechWindow = window as unknown as { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
     const Speech = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
     if (!Speech) { setTextMode(true); setError("Voice input is unavailable in this browser. You can keep going by typing."); return; }
-    try {
-      const recognition = new Speech(); recognition.lang = "en-US"; recognition.continuous = false; recognition.interimResults = false;
-      recognition.onstart = () => { setVoiceConnected(true); setActiveSpeaker("you"); setStatus("Listening to you"); setError(""); };
-      recognition.onresult = (event) => {
-        const transcript = Array.from(event.results).map((result) => result[0]?.transcript || "").join(" ").trim();
-        setVoiceConnected(false); setActiveSpeaker(null);
-        if (transcript) void sendAnswer(transcript);
-      };
-      recognition.onerror = (event) => { setVoiceConnected(false); setActiveSpeaker(null); setStatus("Ready for your answer"); setError(event.error === "not-allowed" ? "Allow microphone access in your browser, or choose text mode." : "I couldn’t hear that clearly. Try again or type your answer."); };
-      recognition.onend = () => { recognitionRef.current = null; setVoiceConnected(false); };
-      recognitionRef.current = recognition; recognition.start();
-    } catch { setTextMode(true); setError("Voice input couldn’t start. You can keep going by typing."); }
+    voiceTranscriptRef.current = ""; setVoiceDraft("");
+    voiceSubmitOnEndRef.current = false; voiceSessionActiveRef.current = true;
+    const startRecognition = () => {
+      if (!voiceSessionActiveRef.current) return;
+      try {
+        const recognition = new Speech(); recognition.lang = "en-US"; recognition.continuous = true; recognition.interimResults = true;
+        recognition.onstart = () => { setVoiceConnected(true); setActiveSpeaker("you"); setStatus("Listening. Tap the mic when you finish your thought."); setError(""); };
+        recognition.onresult = (event) => {
+          let finalized = ""; let interim = "";
+          for (let i = event.resultIndex || 0; i < event.results.length; i += 1) {
+            const result = event.results[i];
+            const phrase = result[0]?.transcript?.trim();
+            if (!phrase) continue;
+            if (result.isFinal) finalized += `${finalized ? " " : ""}${phrase}`;
+            else interim += `${interim ? " " : ""}${phrase}`;
+          }
+          if (finalized) voiceTranscriptRef.current = `${voiceTranscriptRef.current}${voiceTranscriptRef.current ? " " : ""}${finalized}`;
+          setVoiceDraft(`${voiceTranscriptRef.current}${interim ? `${voiceTranscriptRef.current ? " " : ""}${interim}` : ""}`);
+        };
+        recognition.onerror = (event) => {
+          if (event.error === "no-speech" || event.error === "aborted") return;
+          voiceSessionActiveRef.current = false; setVoiceConnected(false); setActiveSpeaker(null); setStatus("Ready for your answer");
+          setError(event.error === "not-allowed" ? "Allow microphone access in your browser, or choose text mode." : "Voice input stopped. Tap the mic to try again, or type your answer.");
+        };
+        recognition.onend = () => {
+          if (recognitionRef.current === recognition) recognitionRef.current = null;
+          if (voiceSubmitOnEndRef.current) {
+            voiceSubmitOnEndRef.current = false; voiceSessionActiveRef.current = false;
+            const transcript = voiceTranscriptRef.current.trim(); voiceTranscriptRef.current = ""; setVoiceDraft("");
+            setVoiceConnected(false); setActiveSpeaker(null);
+            if (transcript) void sendAnswer(transcript);
+            else setStatus("I didn’t catch anything. Tap the mic to try again.");
+          } else if (voiceSessionActiveRef.current) {
+            setStatus("Still listening. Take your time.");
+            window.setTimeout(startRecognition, 250);
+          } else {
+            setVoiceConnected(false); setActiveSpeaker(null);
+          }
+        };
+        recognitionRef.current = recognition; recognition.start();
+      } catch {
+        voiceSessionActiveRef.current = false; setVoiceConnected(false); setActiveSpeaker(null);
+        setTextMode(true); setError("Voice input couldn’t start. You can keep going by typing.");
+      }
+    };
+    startRecognition();
+  }
+
+  function finishVoiceAnswer() {
+    if (!recognitionRef.current) {
+      voiceSessionActiveRef.current = false;
+      const transcript = voiceTranscriptRef.current.trim(); voiceTranscriptRef.current = ""; setVoiceDraft("");
+      setVoiceConnected(false); setActiveSpeaker(null);
+      if (transcript) void sendAnswer(transcript);
+      else setStatus("I didn’t catch anything. Tap the mic to try again.");
+      return;
+    }
+    voiceSubmitOnEndRef.current = true; voiceSessionActiveRef.current = false;
+    setStatus("Finishing your thought…"); setActiveSpeaker(null);
+    recognitionRef.current.stop();
   }
 
   async function sendAnswer(content: string) {
@@ -232,7 +289,8 @@ export function WritingStudio() {
       <div className="interview-center"><div className={`sound-orbit ${activeSpeaker ? `speaking-${activeSpeaker}` : ""} ${voiceConnected ? "is-live" : ""}`}><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><span className="wave"><i /><i /><i /><i /><i /></span></div><span className="orbit-spark spark-one" /><span className="orbit-spark spark-two" /></div>
         <div className="status-line"><span className={`status-dot ${voiceConnected ? "live" : ""}`} />{status}</div>
         <div className="question-block"><span className="overline">A QUESTION TO SIT WITH</span><h1>{currentQuestion}</h1></div>
-        <div className="mic-row"><button className={`mic-button ${voiceConnected ? "mic-live" : ""}`} onClick={() => voiceConnected ? disconnectVoice() : connectVoice()} aria-label={voiceConnected ? "Pause microphone" : "Start voice interview"}><Icon name={voiceConnected ? "pause" : "mic"} /></button><span>{voiceConnected ? "Tap to pause" : "Tap to talk"}</span></div>
+        <div className="mic-row"><button className={`mic-button ${voiceConnected ? "mic-live" : ""}`} onClick={() => voiceConnected ? finishVoiceAnswer() : connectVoice()} aria-label={voiceConnected ? "Finish and send your thought" : "Start voice interview"}><Icon name={voiceConnected ? "check" : "mic"} /></button><span>{voiceConnected ? "Tap when you’re finished" : "Tap to talk"}</span></div>
+        {voiceConnected && <p className="voice-capture" aria-live="polite">{voiceDraft || "Your mic stays on while you think. Tap when you’re finished."}</p>}
         <button className="switch-mode" onClick={() => setTextMode((v) => !v)}>{textMode ? "Voice mode is on" : "Prefer typing?"} <span>{textMode ? "Hide text reply" : "Write a reply"}</span></button>
         {textMode && <div className="quick-reply"><textarea value={answerDraft} onChange={(e) => setAnswerDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendTypedAnswer(); } }} placeholder="Take your time. What’s on your mind?" rows={3} /><button className="primary-button" onClick={() => void sendTypedAnswer()} disabled={!answerDraft.trim()}>Send thought <Icon name="arrow" /></button></div>}
         {loading && <p className="loading-note interview-error">{status}</p>}{error && <p className="error-note interview-error" role="alert">{error}</p>}
