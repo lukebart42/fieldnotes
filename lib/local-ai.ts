@@ -2,7 +2,7 @@
 
 type ChatMessage = { role: "system" | "user"; content: string };
 type GeneratedTurn = string | Array<{ role?: string; content?: string }>;
-type TextGenerator = (messages: ChatMessage[], options: { max_new_tokens: number; do_sample: boolean; temperature?: number }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
+type TextGenerator = (messages: ChatMessage[] | string, options: { max_new_tokens: number; min_new_tokens?: number; do_sample: boolean; temperature?: number; return_full_text?: boolean }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
 type ProgressCallback = (message: string) => void;
 
 const MODEL_ID = "onnx-community/SmolLM2-135M-Instruct-ONNX";
@@ -35,8 +35,23 @@ const prompts: Record<string, string> = {
   analyze: "You are Fieldnotes, a thoughtful college writing coach. Read the assignment and provided course materials. Summarize the assignment, list its key requirements, suggest 3 questions for the student to explore, identify relevant provided sources, and note ambiguities. Do not write the paper.",
   question: "You are a curious podcast-style college writing host. Ask exactly one natural, specific follow-up question that helps the student clarify or develop their own thinking. Use their answer and the assignment. Avoid repeating questions. Never write their paper.",
   summary: "Summarize only the student's own stated ideas, examples, opinions, and questions. Preserve uncertainty and natural voice. Do not invent details. End with a short list of unanswered questions.",
-  draft: "Organize the student's own ideas into a clear paper that follows the assignment. Use only their statements and provided course materials. Preserve their meaning and natural voice. Never invent quotes, citations, page numbers, experiences, or opinions. Mark missing information as [NEEDS DETAIL: ...]. Return the paper with a title and appropriate section headings.",
+  draft: "Write a complete first draft for the assignment using the student's approved summary and recorded thoughts. Begin with a clear title. Follow the assignment requirements and organize the student's own points into connected paragraphs. Use only facts and source details provided by the student. Do not invent quotations, citations, page numbers, experiences, or opinions. Where information is missing, write [NEEDS DETAIL: what is needed]. Return the draft itself, not advice about writing it.",
 };
+
+function readGeneratedText(value: GeneratedTurn | undefined): string {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  const assistantMessage = [...value].reverse().find((message) => message.role === "assistant" && typeof message.content === "string");
+  const lastContent = [...value].reverse().find((message) => typeof message.content === "string");
+  return assistantMessage?.content || lastContent?.content || "";
+}
+
+function cleanGeneratedText(value: GeneratedTurn | undefined): string {
+  return readGeneratedText(value)
+    .replace(/<\|(?:im_start|im_end|endoftext)\|>/g, "")
+    .replace(/<empty_output>/g, "")
+    .trim();
+}
 
 export async function generateLocal(action: string, context: string, answers: string[], latestAnswer: string, onProgress: ProgressCallback) {
   const generator = await getGenerator(onProgress);
@@ -46,13 +61,31 @@ export async function generateLocal(action: string, context: string, answers: st
     answers.length ? `STUDENT'S INTERVIEW ANSWERS\n${answers.slice(-6).join("\n\n").slice(-3_500)}` : "",
     latestAnswer ? `LATEST STUDENT ANSWER\n${latestAnswer.slice(0, 1_200)}` : "",
   ].filter(Boolean).join("\n\n---\n\n");
-  const result = await generator([
+  const messages: ChatMessage[] = [
     { role: "system", content: prompts[action] || prompts.question },
     { role: "user", content: input },
-  ], { max_new_tokens: action === "draft" ? 700 : action === "summary" ? 240 : 120, do_sample: false, temperature: 0.3 });
-  const generated = result[0]?.generated_text;
-  const text = typeof generated === "string" ? generated : generated?.at(-1)?.content || "";
-  return text.trim();
+  ];
+  const isDraft = action === "draft";
+  const result = await generator(messages, {
+    max_new_tokens: isDraft ? 700 : action === "summary" ? 240 : 120,
+    min_new_tokens: isDraft ? 80 : undefined,
+    do_sample: true,
+    temperature: isDraft ? 0.65 : 0.4,
+    return_full_text: false,
+  });
+  let text = cleanGeneratedText(result[0]?.generated_text);
+
+  if (!text && isDraft) {
+    onProgress("The first attempt came back empty. Trying the draft again…");
+    const retryPrompt = `<|im_start|>system\n${prompts.draft}<|im_end|>\n<|im_start|>user\n${input}\nWrite at least three complete paragraphs now. Start with the title.\n<|im_end|>\n<|im_start|>assistant\n`;
+    const retry = await generator(retryPrompt, { max_new_tokens: 700, min_new_tokens: 80, do_sample: true, temperature: 0.8, return_full_text: false });
+    text = cleanGeneratedText(retry[0]?.generated_text);
+  }
+
+  if (!text) throw new Error(isDraft
+    ? "The writing model returned an empty draft. Your notes are still saved. Please try generating again."
+    : "The writing model returned an empty reply. Please try again.");
+  return text;
 }
 
 export function clearLocalModel() {

@@ -215,6 +215,7 @@ export function WritingStudio() {
     setError(""); setLoading("draft");
     try {
       const text = await ai("draft", { ...current, notes: `${current.notes}\n\nAPPROVED STUDENT SUMMARY:\n${current.summary}` });
+      if (!text.trim()) throw new Error("No draft text came back. Your notes are still saved—please try again.");
       const next = persist({ ...current, paper: text, status: "draft" });
       setCurrent(next); setScreen("draft");
     } catch (e) { setError(friendlyError(e)); }
