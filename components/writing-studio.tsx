@@ -201,13 +201,17 @@ export function WritingStudio() {
   async function sendTypedAnswer() { await sendAnswer(answerDraft); }
   async function finishInterview() {
     if (!current) return;
-    disconnectVoice(); setError(""); setLoading("summary");
-    try {
-      const text = await ai("summary", current);
-      const next = persist({ ...current, summary: text, status: "summary" });
-      setCurrent(next); setScreen("summary");
-    } catch (e) { setError(friendlyError(e)); }
-    finally { setLoading(""); }
+    disconnectVoice(); setError("");
+    const studentThoughts = current.answers
+      .filter((answer) => answer.role === "you")
+      .map((answer) => answer.text.trim())
+      .filter(Boolean);
+    if (!studentThoughts.length) {
+      setError("Add at least one thought to the conversation before finishing.");
+      return;
+    }
+    const next = persist({ ...current, summary: studentThoughts.join("\n\n"), status: "summary" });
+    setCurrent(next); setScreen("summary");
   }
 
   async function generatePaper() {
