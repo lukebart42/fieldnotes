@@ -1,0 +1,260 @@
+"use client";
+
+import { ChangeEvent, DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { generateLocal } from "@/lib/local-ai";
+import { extractFiles } from "@/lib/local-documents";
+
+type SourceFile = { name: string; size: number; text: string };
+type Answer = { role: "host" | "you"; text: string };
+type Assignment = {
+  id: string; title: string; instructions: string; notes: string; files: SourceFile[]; brief: string;
+  answers: Answer[]; summary: string; paper: string; updatedAt: number; status: "setup" | "interview" | "summary" | "draft";
+};
+type Screen = "home" | "setup" | "interview" | "summary" | "draft";
+type BrowserRecognition = { lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: ((event: { error: string }) => void) | null; onend: (() => void) | null; start(): void; stop(): void };
+type RecognitionConstructor = new () => BrowserRecognition;
+
+const STORAGE_KEY = "fieldnotes.assignments.v1";
+const newAssignment = (): Assignment => ({ id: crypto.randomUUID(), title: "", instructions: "", notes: "", files: [], brief: "", answers: [], summary: "", paper: "", updatedAt: Date.now(), status: "setup" });
+const greeting = "Let’s start with the big picture. What part of this assignment feels most interesting to you?";
+const friendlyError = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
+
+export function WritingStudio() {
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [current, setCurrent] = useState<Assignment | null>(null);
+  const [screen, setScreen] = useState<Screen>("home");
+  const [loading, setLoading] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("Ready when you are");
+  const [textMode, setTextMode] = useState(false);
+  const [answerDraft, setAnswerDraft] = useState("");
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [voiceConnected, setVoiceConnected] = useState(false);
+  const [activeSpeaker, setActiveSpeaker] = useState<"host" | "you" | null>(null);
+  const recognitionRef = useRef<BrowserRecognition | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try { setAssignments(JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") as Assignment[]); } catch { setAssignments([]); }
+    setHydrated(true);
+  }, []);
+  useEffect(() => {
+    if (hydrated) localStorage.setItem(STORAGE_KEY, JSON.stringify(assignments));
+  }, [assignments, hydrated]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const persist = useCallback((next: Assignment) => {
+    const updated = { ...next, updatedAt: Date.now() };
+    setCurrent(updated);
+    setAssignments((old) => [updated, ...old.filter((item) => item.id !== updated.id)]);
+    return updated;
+  }, []);
+
+  const disconnectVoice = useCallback(() => {
+    recognitionRef.current?.stop(); recognitionRef.current = null;
+    setVoiceConnected(false); setActiveSpeaker(null);
+    setStatus("Paused · tap the mic when you’re ready");
+    if (typeof window !== "undefined") window.speechSynthesis.cancel();
+  }, []);
+
+  useEffect(() => () => {
+    recognitionRef.current?.stop();
+    if (typeof window !== "undefined") window.speechSynthesis.cancel();
+  }, []);
+
+  const contextFor = (a: Assignment) => [
+    `ASSIGNMENT: ${a.title || "Untitled assignment"}`,
+    `INSTRUCTIONS AND RUBRIC:\n${a.instructions || "None supplied"}`,
+    `PERSONAL NOTES:\n${a.notes || "None supplied"}`,
+    a.brief ? `ASSIGNMENT READ:\n${a.brief}` : "",
+    ...a.files.map((f) => `SOURCE — ${f.name}:\n${f.text}`),
+  ].join("\n\n");
+
+  async function ai(action: string, assignment: Assignment, extra: Record<string, unknown> = {}) {
+    return generateLocal(action, contextFor(assignment), assignment.answers.filter((a) => a.role === "you").map((a) => a.text), typeof extra.question === "string" ? extra.question : "", setStatus);
+  }
+
+  function makeNew() { disconnectVoice(); const next = newAssignment(); setCurrent(next); setError(""); setScreen("setup"); }
+  function continueAssignment(item: Assignment) { disconnectVoice(); setCurrent(item); setScreen(item.status); setError(""); }
+
+  async function uploadFiles(files: FileList | File[]) {
+    if (!current) return;
+    const selected = Array.from(files);
+    if (!selected.length) return;
+    setError(""); setLoading("files");
+    try {
+      const extracted = await extractFiles(selected);
+      persist({ ...current, files: [...current.files, ...extracted] });
+      setNotice(`${extracted.length} file${extracted.length === 1 ? "" : "s"} added`);
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
+  }
+
+  async function startInterview() {
+    if (!current) return;
+    setError(""); setLoading("analyze");
+    try {
+      const brief = await ai("analyze", current);
+      const first = current.answers.length ? current.answers[0] : { role: "host" as const, text: greeting };
+      persist({ ...current, answers: current.answers.length ? current.answers : [first], brief, status: "interview" });
+      setScreen("interview"); setTranscriptOpen(false);
+      setStatus("Tap the mic when you’re ready to answer");
+      if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(first.text));
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
+  }
+
+  function connectVoice() {
+    const speechWindow = window as unknown as { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
+    const Speech = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    if (!Speech) { setTextMode(true); setError("Voice input is unavailable in this browser. You can keep going by typing."); return; }
+    try {
+      const recognition = new Speech(); recognition.lang = "en-US"; recognition.continuous = false; recognition.interimResults = false;
+      recognition.onstart = () => { setVoiceConnected(true); setActiveSpeaker("you"); setStatus("Listening to you"); setError(""); };
+      recognition.onresult = (event) => {
+        const transcript = Array.from(event.results).map((result) => result[0]?.transcript || "").join(" ").trim();
+        setVoiceConnected(false); setActiveSpeaker(null);
+        if (transcript) void sendAnswer(transcript);
+      };
+      recognition.onerror = (event) => { setVoiceConnected(false); setActiveSpeaker(null); setStatus("Ready for your answer"); setError(event.error === "not-allowed" ? "Allow microphone access in your browser, or choose text mode." : "I couldn’t hear that clearly. Try again or type your answer."); };
+      recognition.onend = () => { recognitionRef.current = null; setVoiceConnected(false); };
+      recognitionRef.current = recognition; recognition.start();
+    } catch { setTextMode(true); setError("Voice input couldn’t start. You can keep going by typing."); }
+  }
+
+  async function sendAnswer(content: string) {
+    content = content.trim(); if (!current || !content) return;
+    const withAnswer = persist({ ...current, answers: [...current.answers, { role: "you", text: content }] });
+    setAnswerDraft(""); setError("");
+    try {
+      setStatus("Thinking it through on your device…");
+      const reply = await ai("question", withAnswer, { question: content });
+      persist({ ...withAnswer, answers: [...withAnswer.answers, { role: "host", text: reply }] });
+      setStatus("Your turn · tap the mic or write a reply");
+      if ("speechSynthesis" in window && !textMode) {
+        const utterance = new SpeechSynthesisUtterance(reply);
+        utterance.onstart = () => setActiveSpeaker("host"); utterance.onend = () => setActiveSpeaker(null);
+        window.speechSynthesis.speak(utterance);
+      }
+    } catch (e) { setError(friendlyError(e)); setStatus("Your turn"); }
+  }
+
+  async function sendTypedAnswer() { await sendAnswer(answerDraft); }
+  async function finishInterview() {
+    if (!current) return;
+    disconnectVoice(); setError(""); setLoading("summary");
+    try {
+      const text = await ai("summary", current);
+      const next = persist({ ...current, summary: text, status: "summary" });
+      setCurrent(next); setScreen("summary");
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
+  }
+
+  async function generatePaper() {
+    if (!current) return;
+    setError(""); setLoading("draft");
+    try {
+      const text = await ai("draft", { ...current, notes: `${current.notes}\n\nAPPROVED STUDENT SUMMARY:\n${current.summary}` });
+      const next = persist({ ...current, paper: text, status: "draft" });
+      setCurrent(next); setScreen("draft");
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
+  }
+
+  async function downloadDocx() {
+    if (!current?.paper) return;
+    setLoading("export"); setError("");
+    try {
+      const { Document, HeadingLevel, Packer, Paragraph, TextRun } = await import("docx");
+      const paragraphs = current.paper.trim().split(/\n\s*\n/).map((block, index) => new Paragraph({
+        heading: /^#{1,3}\s/.test(block) ? (index === 0 ? HeadingLevel.TITLE : HeadingLevel.HEADING_1) : undefined,
+        spacing: { after: 220, line: 360 },
+        children: [new TextRun(block.replace(/^#{1,3}\s/, ""))],
+      }));
+      const blob = await Packer.toBlob(new Document({ sections: [{ children: paragraphs }] }));
+      const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `${current.title.trim() || "fieldnotes-paper"}.docx`; a.click(); URL.revokeObjectURL(url);
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
+  }
+
+  function renameField(key: "title" | "instructions" | "notes", value: string) { if (current) persist({ ...current, [key]: value }); }
+  function removeFile(name: string) { if (current) persist({ ...current, files: current.files.filter((file) => file.name !== name) }); }
+  function openSummary() { disconnectVoice(); setScreen("summary"); if (current) persist({ ...current, status: "summary" }); }
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) { if (event.target.files) void uploadFiles(event.target.files); event.target.value = ""; }
+  function onDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); void uploadFiles(event.dataTransfer.files); }
+
+  const currentQuestion = current?.answers.filter((a) => a.role === "host").at(-1)?.text || greeting;
+  const wordCount = current?.paper.trim() ? current.paper.trim().split(/\s+/).length : 0;
+
+  return <main className="app-shell">
+    {notice && <div className="toast" role="status">{notice}</div>}
+    <header className="topbar">
+      <button className="brand" onClick={() => { disconnectVoice(); setScreen("home"); setCurrent(null); }} aria-label="Fieldnotes home"><span className="brand-mark"><Icon name="leaf" /></span><span>fieldnotes</span></button>
+      <span className="topbar-note">A little more you in every word.</span>
+      <div className="avatar" aria-label="Your writing space">Y</div>
+    </header>
+
+    {screen === "home" && <section className="home-wrap">
+      <div className="home-eyebrow"><span className="eyebrow-dot" /> YOUR WRITING SPACE</div>
+      <div className="hero-row"><div><h1>Good ideas deserve<br /><em>room to grow.</em></h1><p className="hero-copy">Think it through out loud. Then write it your way.</p></div><button className="primary-button create-button" onClick={makeNew}><Icon name="plus" /> New assignment</button></div>
+      <div className="home-rule" />
+      <div className="section-heading"><div><span className="overline">THE DESK</span><h2>Your assignments</h2></div><span className="muted-count">{assignments.length ? `${assignments.length} saved` : "A fresh start"}</span></div>
+      {assignments.length === 0 ? <div className="empty-state"><div className="empty-art"><span className="paper-line" /><span className="paper-line short" /><span className="paper-sun" /><span className="paper-line" /></div><h3>Your desk is clear.</h3><p>Start with the assignment. We’ll take it one thoughtful question at a time.</p><button className="text-button" onClick={makeNew}>Start your first assignment <Icon name="arrow" /></button></div> : <div className="assignment-grid">{assignments.map((item, i) => <button className="assignment-card" key={item.id} onClick={() => continueAssignment(item)}><span className={`card-index tone-${i % 3}`}>{String(assignments.length - i).padStart(2, "0")}</span><span className="card-title">{item.title || "Untitled assignment"}</span><span className="card-date">{new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} <span className="dot-sep">·</span> {item.status === "draft" ? "Draft ready" : item.status === "interview" ? "Interview in progress" : item.status === "summary" ? "Review your ideas" : "In progress"}</span><span className="card-arrow"><Icon name="arrow" /></span></button>)}</div>}
+      <div className="home-footer"><span>YOUR IDEAS, IN YOUR WORDS.</span><span>FIELDNOTES · MADE FOR THE MESSY MIDDLE</span></div>
+    </section>}
+
+    {screen === "setup" && current && <section className="flow-wrap setup-wrap">
+      <button className="back-link" onClick={() => setScreen("home")}><Icon name="arrow-left" /> All assignments</button>
+      <div className="flow-intro"><span className="overline">01 / SET THE SCENE</span><h1>Start with what<br /><em>you’ve been given.</em></h1><p>Drop in the prompt, the readings, the half-formed notes. You don’t need to have it all figured out.</p></div>
+      <div className="form-stack">
+        <label className="field-label">A name for this one<input className="title-input" value={current.title} onChange={(e) => renameField("title", e.target.value)} placeholder="e.g. The American Dream, revisited" /></label>
+        <label className="field-label">The assignment <span className="field-hint">prompt, rubric, anything your instructor shared</span><textarea className="large-textarea" rows={6} value={current.instructions} onChange={(e) => renameField("instructions", e.target.value)} placeholder="Paste the assignment instructions or grading rubric here…" /></label>
+        <div className="field-label">Course materials <span className="field-hint">readings, articles, notes · PDF, DOCX, TXT · up to 4 MB total per upload</span>
+          <div className={`dropzone ${dragging ? "is-dragging" : ""}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
+            <input id="source-files" type="file" accept=".pdf,.docx,.txt,.md" multiple onChange={handleFileChange} hidden />
+            <label htmlFor="source-files" className="upload-circle"><Icon name="upload" /></label>
+            <p><label htmlFor="source-files" className="inline-link">Choose files</label> or drop them here</p><span>We’ll pull out the text so it’s ready to think with.</span>
+          </div>
+          {current.files.length > 0 && <div className="file-list">{current.files.map((file) => <div className="file-row" key={file.name}><span className="file-icon">{file.name.split(".").pop()?.toUpperCase()}</span><span className="file-name">{file.name}<small>{(file.size / 1024).toFixed(0)} KB · text ready</small></span><button className="icon-button" onClick={() => removeFile(file.name)} aria-label={`Remove ${file.name}`}><Icon name="x" /></button></div>)}</div>}
+        </div>
+        <label className="field-label">Something you’ve been thinking <span className="field-hint">optional · notes, questions, a starting point</span><textarea className="notes-textarea" rows={3} value={current.notes} onChange={(e) => renameField("notes", e.target.value)} placeholder="I keep coming back to…" /></label>
+        <div className="setup-bottom"><span className="privacy-note"><Icon name="lock" /> AI runs on this device. First use downloads a model (~570 MB on WebGPU); voice uses your browser’s speech service.</span><button className="primary-button" onClick={() => void startInterview()} disabled={!!loading || (!current.instructions.trim() && current.files.length === 0)}>{loading === "analyze" ? <><span className="spinner" /> {status}</> : <>Start the conversation <Icon name="arrow" /></>}</button></div>
+        {loading === "analyze" && <p className="loading-note">The first model download is large. Keep this tab open; your browser will cache it for next time.</p>}{error && <p className="error-note" role="alert">{error}</p>}
+      </div>
+    </section>}
+
+    {screen === "interview" && current && <section className="interview-wrap">
+      <div className="interview-header"><button className="back-link" onClick={() => { disconnectVoice(); setScreen("setup"); }}><Icon name="arrow-left" /> Assignment</button><span className="interview-progress"><i /> A THOUGHTFUL CONVERSATION</span><button className="end-link" onClick={() => void finishInterview()} disabled={!!loading}>{loading === "summary" ? "Making sense of it…" : "Finish interview"}</button></div>
+      <details className="brief-note"><summary><Icon name="spark" /> A quick read on your assignment</summary><p>{current.brief || "Your assignment notes will show up here."}</p></details>
+      <div className="interview-center"><div className={`sound-orbit ${activeSpeaker ? `speaking-${activeSpeaker}` : ""} ${voiceConnected ? "is-live" : ""}`}><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><span className="wave"><i /><i /><i /><i /><i /></span></div><span className="orbit-spark spark-one" /><span className="orbit-spark spark-two" /></div>
+        <div className="status-line"><span className={`status-dot ${voiceConnected ? "live" : ""}`} />{status}</div>
+        <div className="question-block"><span className="overline">A QUESTION TO SIT WITH</span><h1>{currentQuestion}</h1></div>
+        <div className="mic-row"><button className={`mic-button ${voiceConnected ? "mic-live" : ""}`} onClick={() => voiceConnected ? disconnectVoice() : connectVoice()} aria-label={voiceConnected ? "Pause microphone" : "Start voice interview"}><Icon name={voiceConnected ? "pause" : "mic"} /></button><span>{voiceConnected ? "Tap to pause" : "Tap to talk"}</span></div>
+        <button className="switch-mode" onClick={() => setTextMode((v) => !v)}>{textMode ? "Voice mode is on" : "Prefer typing?"} <span>{textMode ? "Hide text reply" : "Write a reply"}</span></button>
+        {textMode && <div className="quick-reply"><textarea value={answerDraft} onChange={(e) => setAnswerDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendTypedAnswer(); } }} placeholder="Take your time. What’s on your mind?" rows={3} /><button className="primary-button" onClick={() => void sendTypedAnswer()} disabled={!answerDraft.trim()}>Send thought <Icon name="arrow" /></button></div>}
+        {loading && <p className="loading-note interview-error">{status}</p>}{error && <p className="error-note interview-error" role="alert">{error}</p>}
+      </div>
+      <div className="transcript-panel"><button onClick={() => setTranscriptOpen((open) => !open)} className="transcript-toggle"><span><Icon name="notes" /> Conversation notes <span className="transcript-count">{current.answers.filter((a) => a.role === "you").length} thoughts</span></span><Icon name={transcriptOpen ? "chevron-up" : "chevron-down"} /></button>{transcriptOpen && <div className="transcript-list">{current.answers.map((a, i) => <p key={`${i}-${a.role}`}><span>{a.role === "you" ? "YOU" : "FIELDNOTES"}</span>{a.text}</p>)}</div>}</div>
+    </section>}
+
+    {screen === "summary" && current && <section className="flow-wrap review-wrap"><button className="back-link" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}><Icon name="arrow-left" /> Back to the conversation</button><div className="flow-intro"><span className="overline">02 / YOUR THINKING, GATHERED</span><h1>Here’s what I<br /><em>heard in your words.</em></h1><p>Read it through. Change anything that doesn’t sound like you. This is your thinking, before it becomes a paper.</p></div><div className="summary-card"><div className="summary-card-top"><span><Icon name="spark" /> YOUR IDEAS, SO FAR</span><span className="edit-hint">EDIT FREELY</span></div><textarea className="summary-editor" value={current.summary} onChange={(e) => persist({ ...current, summary: e.target.value })} rows={Math.max(12, current.summary.split("\n").length + 2)} /><div className="summary-footer"><span>{current.answers.filter((a) => a.role === "you").length} thoughts from your conversation</span><button className="text-button" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}>Add another thought <Icon name="arrow" /></button></div></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="review-bottom"><span className="privacy-note"><Icon name="check" /> The final paper is built from your approved ideas.</span><button className="primary-button" onClick={() => void generatePaper()} disabled={!!loading || !current.summary.trim()}>{loading === "draft" ? <><span className="spinner" /> Shaping your paper…</> : <>Shape this into a paper <Icon name="arrow" /></>}</button></div></section>}
+
+    {screen === "draft" && current && <section className="draft-wrap"><div className="draft-top"><button className="back-link" onClick={openSummary}><Icon name="arrow-left" /> Your ideas</button><div className="draft-actions"><span className="word-count">{wordCount} WORDS</span><button className="secondary-button" onClick={() => void downloadDocx()} disabled={loading === "export"}>{loading === "export" ? "Preparing…" : <><Icon name="download" /> Download .docx</>}</button><button className="primary-button compact" onClick={() => { navigator.clipboard.writeText(current.paper).then(() => setNotice("Paper copied")); }}><Icon name="copy" /> Copy paper</button></div></div><div className="draft-heading"><span className="overline">03 / YOUR FIRST DRAFT</span><h1>{current.title || "Untitled assignment"}</h1><p>A local first draft to get you started. Check facts and citations before you use it.</p></div><div className="editor-card"><div className="editor-toolbar"><span><span className="editor-dot" /> SAVED IN THIS BROWSER</span><span>EDIT ANYTHING YOU LIKE</span></div><textarea className="paper-editor" value={current.paper} onChange={(e) => persist({ ...current, paper: e.target.value })} rows={30} aria-label="Edit your paper" /></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="draft-bottom"><button className="text-button" onClick={() => { setScreen("interview"); persist({ ...current, status: "interview" }); }}>Keep developing your ideas <Icon name="arrow" /></button><button className="secondary-button" onClick={() => window.print()}><Icon name="download" /> Print or save as PDF</button></div></section>}
+  </main>;
+}
+
+function Icon({ name }: { name: string }) {
+  const common = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
+  const paths: Record<string, React.ReactNode> = {
+    leaf: <><path d="M20.5 3.5C12 3.5 5 5.5 5 13a6 6 0 0 0 6 6c7.5 0 9.5-7 9.5-15.5Z"/><path d="M3.5 21c3-6 7-9 13-12"/></>,
+    plus: <><path d="M12 5v14M5 12h14"/></>, arrow: <><path d="M4.5 12h14M12 5.5l6.5 6.5-6.5 6.5"/></>, "arrow-left": <><path d="M19.5 12h-14M12 5.5 5.5 12l6.5 6.5"/></>, upload: <><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 15v4h14v-4"/></>, x: <><path d="m6 6 12 12M18 6 6 18"/></>, lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>, mic: <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></>, pause: <><path d="M9 5v14M15 5v14"/></>, notes: <><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></>, "chevron-down": <><path d="m6 9 6 6 6-6"/></>, "chevron-up": <><path d="m6 15 6-6 6 6"/></>, spark: <><path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></>, download: <><path d="M12 4v11m0 0 4-4m-4 4-4-4"/><path d="M5 17v3h14v-3"/></>, copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></>, check: <><path d="m5 12 4.5 4.5L19 7"/></>,
+  };
+  return <svg {...common}>{paths[name] || <circle cx="12" cy="12" r="8" />}</svg>;
+}
