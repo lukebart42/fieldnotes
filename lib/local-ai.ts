@@ -5,7 +5,7 @@ type GeneratedTurn = string | Array<{ role?: string; content?: string }>;
 type TextGenerator = (messages: ChatMessage[] | string, options: { max_new_tokens: number; min_new_tokens?: number; do_sample: boolean; temperature?: number; return_full_text?: boolean }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
 type ProgressCallback = (message: string) => void;
 
-const MODEL_ID = "onnx-community/SmolLM2-360M-Instruct-ONNX";
+const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct-ONNX";
 let generatorPromise: Promise<TextGenerator> | null = null;
 
 async function getGenerator(onProgress: ProgressCallback): Promise<TextGenerator> {
