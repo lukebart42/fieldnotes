@@ -17,7 +17,7 @@ type RecognitionConstructor = new () => BrowserRecognition;
 
 const STORAGE_KEY = "fieldnotes.assignments.v1";
 const newAssignment = (): Assignment => ({ id: crypto.randomUUID(), title: "", instructions: "", notes: "", files: [], brief: "", answers: [], summary: "", paper: "", promptVersion: 0, updatedAt: Date.now(), status: "setup" });
-const greeting = "Let’s start with the big picture. What part of this assignment feels most interesting to you?";
+const greeting = "Letâ€™s start with the big picture. What part of this assignment feels most interesting to you?";
 const friendlyError = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
 
 function createWritingPrompt(assignment: Assignment) {
@@ -31,7 +31,37 @@ function createWritingPrompt(assignment: Assignment) {
       : assignment.answers.filter((answer) => answer.role === "you").map((answer, index) => `Recorded thought ${index + 1}:\n${answer.text.trim()}`).join("\n\n"),
   ].filter(Boolean).join("\n\n") || "No student thoughts were recorded.";
 
-  return `I am a college student working on the assignment below. Use my requirements, sources, and thoughts to help me create a complete first draft that I can review and revise.\n\nKeep my own ideas and perspective at the center. Follow the assignment requirements. Use the provided sources as evidence, but do not invent facts, quotations, page numbers, or citations. If something important is missing, mark it [NEEDS DETAIL] instead of making it up. Write clearly in a natural student voice.\n\nASSIGNMENT TITLE\n${assignment.title.trim() || "Untitled assignment"}\n\nASSIGNMENT REQUIREMENTS\n${assignment.instructions.trim() || "No requirements were provided."}\n\nSOURCES\n${sources}\n\nMY RECORDED THOUGHTS\n${thoughts}\n\nPlease create the first draft now. After the draft, add a short checklist showing how it follows the requirements and any [NEEDS DETAIL] items I should complete.`;
+  return `I am a college student preparing a draft that I will review, revise, and take responsibility for. Use the assignment requirements, sources, and my own recorded thoughts below. Treat my thoughts as the main source for my perspective and argument; do not replace them with a generic essay voice.
+
+VOICE AND STYLE
+- Make the writing sound like a thoughtful college student explaining their own ideas: clear, direct, specific, and natural, without sounding stiff or overly polished.
+- Preserve my point of view, meaning, and distinctive phrases where they fit. Do not invent personal experiences, opinions, or details that I did not provide.
+- Use familiar words and concrete language. Use specialized terms only when the assignment or source calls for them, and explain them plainly when useful.
+- Vary sentence length and structure naturally. Let paragraphs have a clear point and connect ideas with simple, relevant transitions.
+- Avoid canned openings and conclusions, generic filler, repeated claims, formulaic transitions, inflated vocabulary, and phrases that sound like a template.
+- Do not add deliberate grammar mistakes, slang, or awkward wording to imitate a student. Keep the draft readable and appropriate for the assignment.
+- Do not mention AI, prompts, or these instructions in the draft. Do not claim that research, reading, or experiences occurred unless the supplied material supports that claim.
+
+CONTENT AND ACCURACY
+- Follow every requirement, format, length, and citation instruction supplied below. If requirements conflict, point out the conflict in the checklist.
+- Build the argument from my recorded thoughts and the supplied sources. Make the reasoning explicit, and use specific source details only when they support the point.
+- Never invent facts, quotations, page numbers, source details, or citations. Keep quotations exact and attribute them to the supplied source. Follow the requested citation style; if the style or needed source information is missing, flag it instead of guessing.
+- If an important idea, explanation, or piece of evidence is missing, use [NEEDS DETAIL] in the relevant place and say what I should add. Do not fill gaps with assumptions.
+- Produce a complete, coherent first draft that I can meaningfully revise. After it, add a brief checklist of the requirements addressed and any [NEEDS DETAIL] items.
+
+ASSIGNMENT TITLE
+${assignment.title.trim() || "Untitled assignment"}
+
+ASSIGNMENT REQUIREMENTS
+${assignment.instructions.trim() || "No requirements were provided."}
+
+SOURCES
+${sources}
+
+MY RECORDED THOUGHTS
+${thoughts}
+
+Now create the draft using all instructions above.`;
 }
 
 export function WritingStudio() {
@@ -81,7 +111,7 @@ export function WritingStudio() {
     recognitionRef.current?.stop(); recognitionRef.current = null;
     voiceTranscriptRef.current = ""; setVoiceDraft("");
     setVoiceConnected(false); setActiveSpeaker(null);
-    setStatus("Paused · tap the mic when you’re ready");
+    setStatus("Paused Â· tap the mic when youâ€™re ready");
     if (typeof window !== "undefined") window.speechSynthesis.cancel();
   }, []);
 
@@ -96,7 +126,7 @@ export function WritingStudio() {
     `INSTRUCTIONS AND RUBRIC:\n${a.instructions || "None supplied"}`,
     `PERSONAL NOTES:\n${a.notes || "None supplied"}`,
     a.brief ? `ASSIGNMENT READ:\n${a.brief}` : "",
-    ...a.files.map((f) => `SOURCE — ${f.name}:\n${f.text}`),
+    ...a.files.map((f) => `SOURCE â€” ${f.name}:\n${f.text}`),
   ].join("\n\n");
 
   async function ai(action: string, assignment: Assignment, extra: Record<string, unknown> = {}) {
@@ -127,9 +157,9 @@ export function WritingStudio() {
     if (!current) return;
     setError("");
     const first = current.answers.length ? current.answers[0] : { role: "host" as const, text: greeting };
-    persist({ ...current, answers: current.answers.length ? current.answers : [first], brief: current.brief || "We’ll use the assignment details and your ideas to guide this conversation.", status: "interview" });
+    persist({ ...current, answers: current.answers.length ? current.answers : [first], brief: current.brief || "Weâ€™ll use the assignment details and your ideas to guide this conversation.", status: "interview" });
     setScreen("interview"); setTranscriptOpen(false);
-    setStatus("Tap the mic when you’re ready to answer");
+    setStatus("Tap the mic when youâ€™re ready to answer");
     if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(first.text));
   }
 
@@ -168,7 +198,7 @@ export function WritingStudio() {
             const transcript = voiceTranscriptRef.current.trim(); voiceTranscriptRef.current = ""; setVoiceDraft("");
             setVoiceConnected(false); setActiveSpeaker(null);
             if (transcript) void sendAnswer(transcript);
-            else setStatus("I didn’t catch anything. Tap the mic to try again.");
+            else setStatus("I didnâ€™t catch anything. Tap the mic to try again.");
           } else if (voiceSessionActiveRef.current) {
             setStatus("Still listening. Take your time.");
             window.setTimeout(startRecognition, 250);
@@ -179,7 +209,7 @@ export function WritingStudio() {
         recognitionRef.current = recognition; recognition.start();
       } catch {
         voiceSessionActiveRef.current = false; setVoiceConnected(false); setActiveSpeaker(null);
-        setTextMode(true); setError("Voice input couldn’t start. You can keep going by typing.");
+        setTextMode(true); setError("Voice input couldnâ€™t start. You can keep going by typing.");
       }
     };
     startRecognition();
@@ -191,11 +221,11 @@ export function WritingStudio() {
       const transcript = voiceTranscriptRef.current.trim(); voiceTranscriptRef.current = ""; setVoiceDraft("");
       setVoiceConnected(false); setActiveSpeaker(null);
       if (transcript) void sendAnswer(transcript);
-      else setStatus("I didn’t catch anything. Tap the mic to try again.");
+      else setStatus("I didnâ€™t catch anything. Tap the mic to try again.");
       return;
     }
     voiceSubmitOnEndRef.current = true; voiceSessionActiveRef.current = false;
-    setStatus("Finishing your thought…"); setActiveSpeaker(null);
+    setStatus("Finishing your thoughtâ€¦"); setActiveSpeaker(null);
     recognitionRef.current.stop();
   }
 
@@ -204,10 +234,10 @@ export function WritingStudio() {
     const withAnswer = persist({ ...current, answers: [...current.answers, { role: "you", text: content }] });
     setAnswerDraft(""); setError("");
     try {
-      setStatus("Thinking it through on your device…");
+      setStatus("Thinking it through on your deviceâ€¦");
       const reply = await ai("question", withAnswer, { question: content });
       persist({ ...withAnswer, answers: [...withAnswer.answers, { role: "host", text: reply }] });
-      setStatus("Your turn · tap the mic or write a reply");
+      setStatus("Your turn Â· tap the mic or write a reply");
       if ("speechSynthesis" in window && !textMode) {
         const utterance = new SpeechSynthesisUtterance(reply);
         utterance.onstart = () => setActiveSpeaker("host"); utterance.onend = () => setActiveSpeaker(null);
@@ -235,8 +265,13 @@ export function WritingStudio() {
   function buildPrompt() {
     if (!current) return;
     setError("");
-    const next = persist({ ...current, paper: createWritingPrompt(current), promptVersion: 1, status: "draft" });
-    setCurrent(next); setScreen("draft");
+    try {
+      const text = createWritingPrompt(current);
+      if (!text.trim()) throw new Error("No draft text came back. Your notes are still savedâ€”please try again.");
+      const next = persist({ ...current, paper: text, promptVersion: 1, status: "draft" });
+      setCurrent(next); setScreen("draft");
+    } catch (e) { setError(friendlyError(e)); }
+    finally { setLoading(""); }
   }
 
   async function copyPrompt() {
@@ -245,7 +280,7 @@ export function WritingStudio() {
       await navigator.clipboard.writeText(current.paper);
       setNotice("Prompt copied. Paste it into your AI.");
     } catch {
-      setError("I couldn’t copy it automatically. Select the prompt above and copy it.");
+      setError("I couldnâ€™t copy it automatically. Select the prompt above and copy it.");
     }
   }
 
@@ -278,48 +313,48 @@ export function WritingStudio() {
       <div className="hero-row"><div><h1>Good ideas deserve<br /><em>room to grow.</em></h1><p className="hero-copy">Think it through out loud. Then write it your way.</p></div><button className="primary-button create-button" onClick={makeNew}><Icon name="plus" /> New assignment</button></div>
       <div className="home-rule" />
       <div className="section-heading"><div><span className="overline">THE DESK</span><h2>Your assignments</h2></div><span className="muted-count">{assignments.length ? `${assignments.length} saved` : "A fresh start"}</span></div>
-      {assignments.length === 0 ? <div className="empty-state"><div className="empty-art"><span className="paper-line" /><span className="paper-line short" /><span className="paper-sun" /><span className="paper-line" /></div><h3>Your desk is clear.</h3><p>Start with the assignment. We’ll take it one thoughtful question at a time.</p><button className="text-button" onClick={makeNew}>Start your first assignment <Icon name="arrow" /></button></div> : <div className="assignment-grid">{assignments.map((item, i) => <button className="assignment-card" key={item.id} onClick={() => continueAssignment(item)}><span className={`card-index tone-${i % 3}`}>{String(assignments.length - i).padStart(2, "0")}</span><span className="card-title">{item.title || "Untitled assignment"}</span><span className="card-date">{new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} <span className="dot-sep">·</span> {item.status === "draft" ? (item.promptVersion ? "Prompt ready" : "Review your ideas") : item.status === "interview" ? "Interview in progress" : item.status === "summary" ? "Review your ideas" : "In progress"}</span><span className="card-arrow"><Icon name="arrow" /></span></button>)}</div>}
-      <div className="home-footer"><span>YOUR IDEAS, IN YOUR WORDS.</span><span>FIELDNOTES · MADE FOR THE MESSY MIDDLE</span></div>
+      {assignments.length === 0 ? <div className="empty-state"><div className="empty-art"><span className="paper-line" /><span className="paper-line short" /><span className="paper-sun" /><span className="paper-line" /></div><h3>Your desk is clear.</h3><p>Start with the assignment. Weâ€™ll take it one thoughtful question at a time.</p><button className="text-button" onClick={makeNew}>Start your first assignment <Icon name="arrow" /></button></div> : <div className="assignment-grid">{assignments.map((item, i) => <button className="assignment-card" key={item.id} onClick={() => continueAssignment(item)}><span className={`card-index tone-${i % 3}`}>{String(assignments.length - i).padStart(2, "0")}</span><span className="card-title">{item.title || "Untitled assignment"}</span><span className="card-date">{new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} <span className="dot-sep">Â·</span> {item.status === "draft" ? (item.promptVersion ? "Prompt ready" : "Review your ideas") : item.status === "interview" ? "Interview in progress" : item.status === "summary" ? "Review your ideas" : "In progress"}</span><span className="card-arrow"><Icon name="arrow" /></span></button>)}</div>}
+      <div className="home-footer"><span>YOUR IDEAS, IN YOUR WORDS.</span><span>FIELDNOTES Â· MADE FOR THE MESSY MIDDLE</span></div>
     </section>}
 
     {screen === "setup" && current && <section className="flow-wrap setup-wrap">
       <button className="back-link" onClick={() => setScreen("home")}><Icon name="arrow-left" /> All assignments</button>
-      <div className="flow-intro"><span className="overline">01 / SET THE SCENE</span><h1>Start with what<br /><em>you’ve been given.</em></h1><p>Drop in the prompt, the readings, the half-formed notes. You don’t need to have it all figured out.</p></div>
+      <div className="flow-intro"><span className="overline">01 / SET THE SCENE</span><h1>Start with what<br /><em>youâ€™ve been given.</em></h1><p>Drop in the prompt, the readings, the half-formed notes. You donâ€™t need to have it all figured out.</p></div>
       <div className="form-stack">
         <label className="field-label">A name for this one<input className="title-input" value={current.title} onChange={(e) => renameField("title", e.target.value)} placeholder="e.g. The American Dream, revisited" /></label>
-        <label className="field-label">The assignment <span className="field-hint">prompt, rubric, anything your instructor shared</span><textarea className="large-textarea" rows={6} value={current.instructions} onChange={(e) => renameField("instructions", e.target.value)} placeholder="Paste the assignment instructions or grading rubric here…" /></label>
-        <div className="field-label">Course materials <span className="field-hint">readings, articles, notes · PDF, DOCX, TXT · up to 4 MB total per upload</span>
+        <label className="field-label">The assignment <span className="field-hint">prompt, rubric, anything your instructor shared</span><textarea className="large-textarea" rows={6} value={current.instructions} onChange={(e) => renameField("instructions", e.target.value)} placeholder="Paste the assignment instructions or grading rubric hereâ€¦" /></label>
+        <div className="field-label">Course materials <span className="field-hint">readings, articles, notes Â· PDF, DOCX, TXT Â· up to 4 MB total per upload</span>
           <div className={`dropzone ${dragging ? "is-dragging" : ""}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
             <input id="source-files" type="file" accept=".pdf,.docx,.txt,.md" multiple onChange={handleFileChange} hidden />
             <label htmlFor="source-files" className="upload-circle"><Icon name="upload" /></label>
-            <p><label htmlFor="source-files" className="inline-link">Choose files</label> or drop them here</p><span>We’ll pull out the text so it’s ready to think with.</span>
+            <p><label htmlFor="source-files" className="inline-link">Choose files</label> or drop them here</p><span>Weâ€™ll pull out the text so itâ€™s ready to think with.</span>
           </div>
-          {current.files.length > 0 && <div className="file-list">{current.files.map((file) => <div className="file-row" key={file.name}><span className="file-icon">{file.name.split(".").pop()?.toUpperCase()}</span><span className="file-name">{file.name}<small>{(file.size / 1024).toFixed(0)} KB · text ready</small></span><button className="icon-button" onClick={() => removeFile(file.name)} aria-label={`Remove ${file.name}`}><Icon name="x" /></button></div>)}</div>}
+          {current.files.length > 0 && <div className="file-list">{current.files.map((file) => <div className="file-row" key={file.name}><span className="file-icon">{file.name.split(".").pop()?.toUpperCase()}</span><span className="file-name">{file.name}<small>{(file.size / 1024).toFixed(0)} KB Â· text ready</small></span><button className="icon-button" onClick={() => removeFile(file.name)} aria-label={`Remove ${file.name}`}><Icon name="x" /></button></div>)}</div>}
         </div>
-        <label className="field-label">Something you’ve been thinking <span className="field-hint">optional · notes, questions, a starting point</span><textarea className="notes-textarea" rows={3} value={current.notes} onChange={(e) => renameField("notes", e.target.value)} placeholder="I keep coming back to…" /></label>
-        <div className="setup-bottom"><span className="privacy-note"><Icon name="lock" /> AI runs on this device. First AI reply downloads a model (~483 MB); voice uses your browser’s speech service.</span><button className="primary-button" onClick={() => void startInterview()} disabled={!!loading || (!current.instructions.trim() && current.files.length === 0)}>Start the conversation <Icon name="arrow" /></button></div>
+        <label className="field-label">Something youâ€™ve been thinking <span className="field-hint">optional Â· notes, questions, a starting point</span><textarea className="notes-textarea" rows={3} value={current.notes} onChange={(e) => renameField("notes", e.target.value)} placeholder="I keep coming back toâ€¦" /></label>
+        <div className="setup-bottom"><span className="privacy-note"><Icon name="lock" /> AI runs on this device. First AI reply downloads a model (~483 MB); voice uses your browserâ€™s speech service.</span><button className="primary-button" onClick={() => void startInterview()} disabled={!!loading || (!current.instructions.trim() && current.files.length === 0)}>Start the conversation <Icon name="arrow" /></button></div>
         {error && <p className="error-note" role="alert">{error}</p>}
       </div>
     </section>}
 
     {screen === "interview" && current && <section className="interview-wrap">
-      <div className="interview-header"><button className="back-link" onClick={() => { disconnectVoice(); setScreen("setup"); }}><Icon name="arrow-left" /> Assignment</button><span className="interview-progress"><i /> A THOUGHTFUL CONVERSATION</span><button className="end-link" onClick={() => void finishInterview()} disabled={!!loading}>{loading === "summary" ? "Making sense of it…" : "Finish interview"}</button></div>
+      <div className="interview-header"><button className="back-link" onClick={() => { disconnectVoice(); setScreen("setup"); }}><Icon name="arrow-left" /> Assignment</button><span className="interview-progress"><i /> A THOUGHTFUL CONVERSATION</span><button className="end-link" onClick={() => void finishInterview()} disabled={!!loading}>{loading === "summary" ? "Making sense of itâ€¦" : "Finish interview"}</button></div>
       <details className="brief-note"><summary><Icon name="spark" /> A quick read on your assignment</summary><p>{current.brief || "Your assignment notes will show up here."}</p></details>
       <div className="interview-center"><div className={`sound-orbit ${activeSpeaker ? `speaking-${activeSpeaker}` : ""} ${voiceConnected ? "is-live" : ""}`}><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><span className="wave"><i /><i /><i /><i /><i /></span></div><span className="orbit-spark spark-one" /><span className="orbit-spark spark-two" /></div>
         <div className="status-line"><span className={`status-dot ${voiceConnected ? "live" : ""}`} />{status}</div>
         <div className="question-block"><span className="overline">A QUESTION TO SIT WITH</span><h1>{currentQuestion}</h1></div>
-        <div className="mic-row"><button className={`mic-button ${voiceConnected ? "mic-live" : ""}`} onClick={() => voiceConnected ? finishVoiceAnswer() : connectVoice()} aria-label={voiceConnected ? "Finish and send your thought" : "Start voice interview"}><Icon name={voiceConnected ? "check" : "mic"} /></button><span>{voiceConnected ? "Tap when you’re finished" : "Tap to talk"}</span></div>
-        {voiceConnected && <p className="voice-capture" aria-live="polite">{voiceDraft || "Your mic stays on while you think. Tap when you’re finished."}</p>}
+        <div className="mic-row"><button className={`mic-button ${voiceConnected ? "mic-live" : ""}`} onClick={() => voiceConnected ? finishVoiceAnswer() : connectVoice()} aria-label={voiceConnected ? "Finish and send your thought" : "Start voice interview"}><Icon name={voiceConnected ? "check" : "mic"} /></button><span>{voiceConnected ? "Tap when youâ€™re finished" : "Tap to talk"}</span></div>
+        {voiceConnected && <p className="voice-capture" aria-live="polite">{voiceDraft || "Your mic stays on while you think. Tap when youâ€™re finished."}</p>}
         <button className="switch-mode" onClick={() => setTextMode((v) => !v)}>{textMode ? "Voice mode is on" : "Prefer typing?"} <span>{textMode ? "Hide text reply" : "Write a reply"}</span></button>
-        {textMode && <div className="quick-reply"><textarea value={answerDraft} onChange={(e) => setAnswerDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendTypedAnswer(); } }} placeholder="Take your time. What’s on your mind?" rows={3} /><button className="primary-button" onClick={() => void sendTypedAnswer()} disabled={!answerDraft.trim()}>Send thought <Icon name="arrow" /></button></div>}
+        {textMode && <div className="quick-reply"><textarea value={answerDraft} onChange={(e) => setAnswerDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendTypedAnswer(); } }} placeholder="Take your time. Whatâ€™s on your mind?" rows={3} /><button className="primary-button" onClick={() => void sendTypedAnswer()} disabled={!answerDraft.trim()}>Send thought <Icon name="arrow" /></button></div>}
         {loading && <p className="loading-note interview-error">{status}</p>}{error && <p className="error-note interview-error" role="alert">{error}</p>}
       </div>
       <div className="transcript-panel"><button onClick={() => setTranscriptOpen((open) => !open)} className="transcript-toggle"><span><Icon name="notes" /> Conversation notes <span className="transcript-count">{current.answers.filter((a) => a.role === "you").length} thoughts</span></span><Icon name={transcriptOpen ? "chevron-up" : "chevron-down"} /></button>{transcriptOpen && <div className="transcript-list">{current.answers.map((a, i) => <p key={`${i}-${a.role}`}><span>{a.role === "you" ? "YOU" : "FIELDNOTES"}</span>{a.text}</p>)}</div>}</div>
     </section>}
 
-    {screen === "summary" && current && <section className="flow-wrap review-wrap"><button className="back-link" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}><Icon name="arrow-left" /> Back to the conversation</button><div className="flow-intro"><span className="overline">02 / YOUR THINKING, GATHERED</span><h1>Here’s what I<br /><em>heard in your words.</em></h1><p>Read it through. Change anything that doesn’t sound like you. This is your thinking, before it becomes a paper.</p></div><div className="summary-card"><div className="summary-card-top"><span><Icon name="spark" /> YOUR IDEAS, SO FAR</span><span className="edit-hint">EDIT FREELY</span></div><textarea className="summary-editor" value={current.summary} onChange={(e) => persist({ ...current, summary: e.target.value })} rows={Math.max(12, current.summary.split("\n").length + 2)} /><div className="summary-footer"><span>{current.answers.filter((a) => a.role === "you").length} thoughts from your conversation</span><button className="text-button" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}>Add another thought <Icon name="arrow" /></button></div></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="review-bottom"><span className="privacy-note"><Icon name="check" /> The prompt includes your requirements, sources, and thoughts.</span><button className="primary-button" onClick={buildPrompt} disabled={!current.summary.trim()}>{<>Build my AI prompt <Icon name="arrow" /></>}</button></div></section>}
+    {screen === "summary" && current && <section className="flow-wrap review-wrap"><button className="back-link" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}><Icon name="arrow-left" /> Back to the conversation</button><div className="flow-intro"><span className="overline">02 / YOUR THINKING, GATHERED</span><h1>Hereâ€™s what I<br /><em>heard in your words.</em></h1><p>Read it through. Change anything that doesnâ€™t sound like you. This is your thinking, before it becomes a paper.</p></div><div className="summary-card"><div className="summary-card-top"><span><Icon name="spark" /> YOUR IDEAS, SO FAR</span><span className="edit-hint">EDIT FREELY</span></div><textarea className="summary-editor" value={current.summary} onChange={(e) => persist({ ...current, summary: e.target.value })} rows={Math.max(12, current.summary.split("\n").length + 2)} /><div className="summary-footer"><span>{current.answers.filter((a) => a.role === "you").length} thoughts from your conversation</span><button className="text-button" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}>Add another thought <Icon name="arrow" /></button></div></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="review-bottom"><span className="privacy-note"><Icon name="check" /> The prompt includes your requirements, sources, and thoughts.</span><button className="primary-button" onClick={() => buildPrompt()} disabled={!current.summary.trim()}><>Build my AI prompt <Icon name="arrow" /></></button></div></section>}
 
-    {screen === "draft" && current && <section className="draft-wrap"><div className="draft-top"><button className="back-link" onClick={openSummary}><Icon name="arrow-left" /> Your ideas</button><div className="draft-actions"><span className="word-count">{current.paper.length.toLocaleString()} CHARACTERS</span><button className="secondary-button" onClick={downloadPrompt}><>Download .txt</></button><button className="primary-button compact" onClick={() => { void copyPrompt(); }}><Icon name="copy" /> Copy prompt</button></div></div><div className="draft-heading"><span className="overline">03 / YOUR AI PROMPT</span><h1>{current.title || "Untitled assignment"}</h1><p>Copy this prompt into your preferred AI in a separate tab. It includes your requirements, sources, and recorded thoughts.</p></div><div className="editor-card"><div className="editor-toolbar"><span><span className="editor-dot" /> SAVED IN THIS BROWSER</span><span>EDIT ANYTHING YOU LIKE</span></div><textarea className="paper-editor" value={current.paper} onChange={(e) => persist({ ...current, paper: e.target.value })} rows={30} aria-label="Edit your AI prompt" /></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="draft-bottom"><button className="text-button" onClick={() => { setScreen("interview"); persist({ ...current, status: "interview" }); }}>Back to the conversation <Icon name="arrow" /></button></div></section>}
+    {screen === "draft" && current && <section className="draft-wrap"><div className="draft-top"><button className="back-link" onClick={openSummary}><Icon name="arrow-left" /> Your ideas</button><div className="draft-actions"><span className="word-count">{current.paper.length.toLocaleString()} CHARACTERS</span><button className="secondary-button" onClick={downloadPrompt} disabled={loading === "export"}>{loading === "export" ? "Preparingâ€¦" : <><Icon name="download" /> Download .txt</>}</button><button className="primary-button compact" onClick={() => { void copyPrompt(); }}><Icon name="copy" /> Copy prompt</button></div></div><div className="draft-heading"><span className="overline">03 / YOUR AI PROMPT</span><h1>{current.title || "Untitled assignment"}</h1><p>Copy this prompt into your preferred AI in a separate tab. It includes your requirements, sources, and recorded thoughts.</p></div><div className="editor-card"><div className="editor-toolbar"><span><span className="editor-dot" /> SAVED IN THIS BROWSER</span><span>EDIT ANYTHING YOU LIKE</span></div><textarea className="paper-editor" value={current.paper} onChange={(e) => persist({ ...current, paper: e.target.value })} rows={30} aria-label="Edit your AI prompt" /></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="draft-bottom"><button className="text-button" onClick={() => { setScreen("interview"); persist({ ...current, status: "interview" }); }}>Back to the conversation <Icon name="arrow" /></button></div></section>}
   </main>;
 }
 
@@ -331,3 +366,4 @@ function Icon({ name }: { name: string }) {
   };
   return <svg {...common}>{paths[name] || <circle cx="12" cy="12" r="8" />}</svg>;
 }
+
