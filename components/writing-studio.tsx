@@ -136,7 +136,7 @@ export function WritingStudio() {
   function makeNew() { disconnectVoice(); const next = newAssignment(); setCurrent(next); setError(""); setScreen("setup"); }
   function continueAssignment(item: Assignment) {
     disconnectVoice(); setCurrent(item);
-    setScreen(item.status === "draft" && !item.promptVersion ? "summary" : item.status);
+    setScreen(item.status === "draft" && item.promptVersion !== 2 ? "summary" : item.status);
     setError("");
   }
 
@@ -267,8 +267,8 @@ export function WritingStudio() {
     setError("");
     try {
       const text = createWritingPrompt(current);
-      if (!text.trim()) throw new Error("No draft text came back. Your notes are still savedâ€”please try again.");
-      const next = persist({ ...current, paper: text, promptVersion: 1, status: "draft" });
+      if (!text.trim()) throw new Error("The prompt is empty. Your notes are still savedâ€”please try again.");
+      const next = persist({ ...current, paper: text, promptVersion: 2, status: "draft" });
       setCurrent(next); setScreen("draft");
     } catch (e) { setError(friendlyError(e)); }
     finally { setLoading(""); }
