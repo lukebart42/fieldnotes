@@ -2,7 +2,7 @@
 
 type ChatMessage = { role: "system" | "user"; content: string };
 type GeneratedTurn = string | Array<{ role?: string; content?: string }>;
-type TextGenerator = (messages: ChatMessage[] | string, options: { max_new_tokens: number; min_new_tokens?: number; do_sample: boolean; temperature?: number; return_full_text?: boolean }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
+type TextGenerator = (messages: ChatMessage[] | string, options: { max_new_tokens: number; do_sample: boolean; temperature?: number; top_p?: number; repetition_penalty?: number; no_repeat_ngram_size?: number; return_full_text?: boolean }) => Promise<Array<{ generated_text: GeneratedTurn }>>;
 type ProgressCallback = (message: string) => void;
 
 const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct-ONNX";
@@ -56,10 +56,18 @@ function cleanGeneratedText(value: GeneratedTurn | undefined): string {
 function isReadableResult(text: string, action: string): boolean {
   if (!text) return false;
   if (action !== "summary" && action !== "draft") return true;
-  const words = text.match(/[\p{L}]{2,}(?:['’\-][\p{L}]+)*/gu) || [];
-  const letters = (text.match(/[\p{L}]/gu) || []).length;
+  const words = text.match(/[\\p{L}]{2,}(?:['’\\-][\\p{L}]+)*/gu) || [];
+  const letters = (text.match(/[\\p{L}]/gu) || []).length;
+  const normalizedWords = words.map((word) => word.toLocaleLowerCase());
+  const uniqueRatio = new Set(normalizedWords).size / Math.max(normalizedWords.length, 1);
+  let repeatedWordRun = 1;
+  let longestWordRun = 1;
+  for (let i = 1; i < normalizedWords.length; i += 1) {
+    repeatedWordRun = normalizedWords[i] === normalizedWords[i - 1] ? repeatedWordRun + 1 : 1;
+    longestWordRun = Math.max(longestWordRun, repeatedWordRun);
+  }
   const minimumWords = action === "draft" ? 24 : 8;
-  return words.length >= minimumWords && letters / text.length > 0.5;
+  return words.length >= minimumWords && letters / text.length > 0.5 && uniqueRatio > 0.35 && longestWordRun < 5;
 }
 
 export async function generateLocal(action: string, context: string, answers: string[], latestAnswer: string, onProgress: ProgressCallback) {
@@ -76,10 +84,12 @@ export async function generateLocal(action: string, context: string, answers: st
   ];
   const isDraft = action === "draft";
   const result = await generator(messages, {
-    max_new_tokens: isDraft ? 700 : action === "summary" ? 240 : 120,
-    min_new_tokens: isDraft ? 100 : action === "summary" ? 40 : undefined,
+    max_new_tokens: isDraft ? 500 : action === "summary" ? 240 : 120,
     do_sample: isDraft,
-    temperature: isDraft ? 0.45 : undefined,
+    temperature: isDraft ? 0.7 : undefined,
+    top_p: isDraft ? 0.9 : undefined,
+    repetition_penalty: isDraft ? 1.15 : undefined,
+    no_repeat_ngram_size: isDraft ? 3 : undefined,
     return_full_text: false,
   });
   let text = cleanGeneratedText(result[0]?.generated_text);
@@ -91,10 +101,10 @@ export async function generateLocal(action: string, context: string, answers: st
       : "Write a readable summary in 2 to 4 complete sentences using only the student's ideas. Do not output symbols or random characters.";
     const retryPrompt = `<|im_start|>system\n${prompts[action]}<|im_end|>\n<|im_start|>user\n${input}\n${retryInstruction}<|im_end|>\n<|im_start|>assistant\n`;
     const retry = await generator(retryPrompt, {
-      max_new_tokens: isDraft ? 700 : 240,
-      min_new_tokens: isDraft ? 100 : 40,
-      do_sample: isDraft,
-      temperature: isDraft ? 0.45 : undefined,
+      max_new_tokens: isDraft ? 500 : 240,
+      do_sample: false,
+      repetition_penalty: 1.2,
+      no_repeat_ngram_size: 3,
       return_full_text: false,
     });
     text = cleanGeneratedText(retry[0]?.generated_text);
