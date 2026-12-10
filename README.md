@@ -5,9 +5,9 @@ Fieldnotes is a browser-only writing studio for college assignments. Assignment 
 ## What it does
 
 - Extracts text from PDF, DOCX, TXT, and Markdown files in the browser.
-- Runs a compact SmolLM2 language model on the device for interview prompts, summaries, and first drafts.
+- Uses an on-device language model for interview questions, then assembles a reusable prompt from assignment requirements, sources, and student thoughts.
 - Offers browser speech recognition and speech synthesis, plus a text-only option.
-- Lets students approve their interview summary before generating a draft.
+- Lets students review their thoughts and copy a reusable prompt into the AI tool they choose.
 - Saves assignments in that browser’s local storage and exports DOCX or print-to-PDF.
 
 ## Cost and tradeoffs
@@ -53,5 +53,4 @@ Document extraction and local-model inference happen in the browser. The model f
 - Next.js static export, TypeScript, and CSS.
 - `@huggingface/transformers` with `onnx-community/Qwen2.5-0.5B-Instruct-ONNX` for on-device text generation.
 - `pdfjs-dist` and Mammoth for in-browser document extraction.
-- `docx` for browser-side Word exports.
 - No backend routes, API keys, database, or paid inference service.

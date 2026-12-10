@@ -8,7 +8,7 @@ type SourceFile = { name: string; size: number; text: string };
 type Answer = { role: "host" | "you"; text: string };
 type Assignment = {
   id: string; title: string; instructions: string; notes: string; files: SourceFile[]; brief: string;
-  answers: Answer[]; summary: string; paper: string; updatedAt: number; status: "setup" | "interview" | "summary" | "draft";
+  answers: Answer[]; summary: string; paper: string; promptVersion?: number; updatedAt: number; status: "setup" | "interview" | "summary" | "draft";
 };
 type Screen = "home" | "setup" | "interview" | "summary" | "draft";
 type BrowserRecognitionResult = ArrayLike<{ transcript: string }> & { isFinal: boolean };
@@ -16,9 +16,23 @@ type BrowserRecognition = { lang: string; continuous: boolean; interimResults: b
 type RecognitionConstructor = new () => BrowserRecognition;
 
 const STORAGE_KEY = "fieldnotes.assignments.v1";
-const newAssignment = (): Assignment => ({ id: crypto.randomUUID(), title: "", instructions: "", notes: "", files: [], brief: "", answers: [], summary: "", paper: "", updatedAt: Date.now(), status: "setup" });
+const newAssignment = (): Assignment => ({ id: crypto.randomUUID(), title: "", instructions: "", notes: "", files: [], brief: "", answers: [], summary: "", paper: "", promptVersion: 0, updatedAt: Date.now(), status: "setup" });
 const greeting = "Let’s start with the big picture. What part of this assignment feels most interesting to you?";
 const friendlyError = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
+
+function createWritingPrompt(assignment: Assignment) {
+  const sources = assignment.files.length
+    ? assignment.files.map((file, index) => `SOURCE ${index + 1}: ${file.name}\\n${file.text}`).join("\\n\\n")
+    : "No sources were provided.";
+  const thoughts = [
+    assignment.notes.trim() ? `Starting notes:\\n${assignment.notes.trim()}` : "",
+    assignment.summary.trim()
+      ? `My reviewed thoughts:\\n${assignment.summary.trim()}`
+      : assignment.answers.filter((answer) => answer.role === "you").map((answer, index) => `Recorded thought ${index + 1}:\\n${answer.text.trim()}`).join("\\n\\n"),
+  ].filter(Boolean).join("\\n\\n") || "No student thoughts were recorded.";
+
+  return `I am a college student working on the assignment below. Use my requirements, sources, and thoughts to help me create a complete first draft that I can review and revise.\\n\\nKeep my own ideas and perspective at the center. Follow the assignment requirements. Use the provided sources as evidence, but do not invent facts, quotations, page numbers, or citations. If something important is missing, mark it [NEEDS DETAIL] instead of making it up. Write clearly in a natural student voice.\\n\\nASSIGNMENT TITLE\\n${assignment.title.trim() || "Untitled assignment"}\\n\\nASSIGNMENT REQUIREMENTS\\n${assignment.instructions.trim() || "No requirements were provided."}\\n\\nSOURCES\\n${sources}\\n\\nMY RECORDED THOUGHTS\\n${thoughts}\\n\\nPlease create the first draft now. After the draft, add a short checklist showing how it follows the requirements and any [NEEDS DETAIL] items I should complete.`;
+}
 
 export function WritingStudio() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -90,7 +104,11 @@ export function WritingStudio() {
   }
 
   function makeNew() { disconnectVoice(); const next = newAssignment(); setCurrent(next); setError(""); setScreen("setup"); }
-  function continueAssignment(item: Assignment) { disconnectVoice(); setCurrent(item); setScreen(item.status); setError(""); }
+  function continueAssignment(item: Assignment) {
+    disconnectVoice(); setCurrent(item);
+    setScreen(item.status === "draft" && !item.promptVersion ? "summary" : item.status);
+    setError("");
+  }
 
   async function uploadFiles(files: FileList | File[]) {
     if (!current) return;
@@ -214,32 +232,29 @@ export function WritingStudio() {
     setCurrent(next); setScreen("summary");
   }
 
-  async function generatePaper() {
+  function buildPrompt() {
     if (!current) return;
-    setError(""); setLoading("draft");
-    try {
-      const text = await ai("draft", { ...current, notes: `${current.notes}\n\nAPPROVED STUDENT SUMMARY:\n${current.summary}` });
-      if (!text.trim()) throw new Error("No draft text came back. Your notes are still saved—please try again.");
-      const next = persist({ ...current, paper: text, status: "draft" });
-      setCurrent(next); setScreen("draft");
-    } catch (e) { setError(friendlyError(e)); }
-    finally { setLoading(""); }
+    setError("");
+    const next = persist({ ...current, paper: createWritingPrompt(current), promptVersion: 1, status: "draft" });
+    setCurrent(next); setScreen("draft");
   }
 
-  async function downloadDocx() {
+  async function copyPrompt() {
     if (!current?.paper) return;
-    setLoading("export"); setError("");
     try {
-      const { Document, HeadingLevel, Packer, Paragraph, TextRun } = await import("docx");
-      const paragraphs = current.paper.trim().split(/\n\s*\n/).map((block, index) => new Paragraph({
-        heading: /^#{1,3}\s/.test(block) ? (index === 0 ? HeadingLevel.TITLE : HeadingLevel.HEADING_1) : undefined,
-        spacing: { after: 220, line: 360 },
-        children: [new TextRun(block.replace(/^#{1,3}\s/, ""))],
-      }));
-      const blob = await Packer.toBlob(new Document({ sections: [{ children: paragraphs }] }));
-      const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `${current.title.trim() || "fieldnotes-paper"}.docx`; a.click(); URL.revokeObjectURL(url);
-    } catch (e) { setError(friendlyError(e)); }
-    finally { setLoading(""); }
+      await navigator.clipboard.writeText(current.paper);
+      setNotice("Prompt copied. Paste it into your AI.");
+    } catch {
+      setError("I couldn’t copy it automatically. Select the prompt above and copy it.");
+    }
+  }
+
+  function downloadPrompt() {
+    if (!current?.paper) return;
+    const blob = new Blob([current.paper], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a"); link.href = url; link.download = `${current.title.trim() || "fieldnotes-prompt"}.txt`; link.click();
+    URL.revokeObjectURL(url);
   }
 
   function renameField(key: "title" | "instructions" | "notes", value: string) { if (current) persist({ ...current, [key]: value }); }
@@ -249,7 +264,6 @@ export function WritingStudio() {
   function onDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); void uploadFiles(event.dataTransfer.files); }
 
   const currentQuestion = current?.answers.filter((a) => a.role === "host").at(-1)?.text || greeting;
-  const wordCount = current?.paper.trim() ? current.paper.trim().split(/\s+/).length : 0;
 
   return <main className="app-shell">
     {notice && <div className="toast" role="status">{notice}</div>}
@@ -264,7 +278,7 @@ export function WritingStudio() {
       <div className="hero-row"><div><h1>Good ideas deserve<br /><em>room to grow.</em></h1><p className="hero-copy">Think it through out loud. Then write it your way.</p></div><button className="primary-button create-button" onClick={makeNew}><Icon name="plus" /> New assignment</button></div>
       <div className="home-rule" />
       <div className="section-heading"><div><span className="overline">THE DESK</span><h2>Your assignments</h2></div><span className="muted-count">{assignments.length ? `${assignments.length} saved` : "A fresh start"}</span></div>
-      {assignments.length === 0 ? <div className="empty-state"><div className="empty-art"><span className="paper-line" /><span className="paper-line short" /><span className="paper-sun" /><span className="paper-line" /></div><h3>Your desk is clear.</h3><p>Start with the assignment. We’ll take it one thoughtful question at a time.</p><button className="text-button" onClick={makeNew}>Start your first assignment <Icon name="arrow" /></button></div> : <div className="assignment-grid">{assignments.map((item, i) => <button className="assignment-card" key={item.id} onClick={() => continueAssignment(item)}><span className={`card-index tone-${i % 3}`}>{String(assignments.length - i).padStart(2, "0")}</span><span className="card-title">{item.title || "Untitled assignment"}</span><span className="card-date">{new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} <span className="dot-sep">·</span> {item.status === "draft" ? "Draft ready" : item.status === "interview" ? "Interview in progress" : item.status === "summary" ? "Review your ideas" : "In progress"}</span><span className="card-arrow"><Icon name="arrow" /></span></button>)}</div>}
+      {assignments.length === 0 ? <div className="empty-state"><div className="empty-art"><span className="paper-line" /><span className="paper-line short" /><span className="paper-sun" /><span className="paper-line" /></div><h3>Your desk is clear.</h3><p>Start with the assignment. We’ll take it one thoughtful question at a time.</p><button className="text-button" onClick={makeNew}>Start your first assignment <Icon name="arrow" /></button></div> : <div className="assignment-grid">{assignments.map((item, i) => <button className="assignment-card" key={item.id} onClick={() => continueAssignment(item)}><span className={`card-index tone-${i % 3}`}>{String(assignments.length - i).padStart(2, "0")}</span><span className="card-title">{item.title || "Untitled assignment"}</span><span className="card-date">{new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} <span className="dot-sep">·</span> {item.status === "draft" ? (item.promptVersion ? "Prompt ready" : "Review your ideas") : item.status === "interview" ? "Interview in progress" : item.status === "summary" ? "Review your ideas" : "In progress"}</span><span className="card-arrow"><Icon name="arrow" /></span></button>)}</div>}
       <div className="home-footer"><span>YOUR IDEAS, IN YOUR WORDS.</span><span>FIELDNOTES · MADE FOR THE MESSY MIDDLE</span></div>
     </section>}
 
@@ -303,9 +317,9 @@ export function WritingStudio() {
       <div className="transcript-panel"><button onClick={() => setTranscriptOpen((open) => !open)} className="transcript-toggle"><span><Icon name="notes" /> Conversation notes <span className="transcript-count">{current.answers.filter((a) => a.role === "you").length} thoughts</span></span><Icon name={transcriptOpen ? "chevron-up" : "chevron-down"} /></button>{transcriptOpen && <div className="transcript-list">{current.answers.map((a, i) => <p key={`${i}-${a.role}`}><span>{a.role === "you" ? "YOU" : "FIELDNOTES"}</span>{a.text}</p>)}</div>}</div>
     </section>}
 
-    {screen === "summary" && current && <section className="flow-wrap review-wrap"><button className="back-link" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}><Icon name="arrow-left" /> Back to the conversation</button><div className="flow-intro"><span className="overline">02 / YOUR THINKING, GATHERED</span><h1>Here’s what I<br /><em>heard in your words.</em></h1><p>Read it through. Change anything that doesn’t sound like you. This is your thinking, before it becomes a paper.</p></div><div className="summary-card"><div className="summary-card-top"><span><Icon name="spark" /> YOUR IDEAS, SO FAR</span><span className="edit-hint">EDIT FREELY</span></div><textarea className="summary-editor" value={current.summary} onChange={(e) => persist({ ...current, summary: e.target.value })} rows={Math.max(12, current.summary.split("\n").length + 2)} /><div className="summary-footer"><span>{current.answers.filter((a) => a.role === "you").length} thoughts from your conversation</span><button className="text-button" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}>Add another thought <Icon name="arrow" /></button></div></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="review-bottom"><span className="privacy-note"><Icon name="check" /> The final paper is built from your approved ideas.</span><button className="primary-button" onClick={() => void generatePaper()} disabled={!!loading || !current.summary.trim()}>{loading === "draft" ? <><span className="spinner" /> {status}</> : <>Shape this into a paper <Icon name="arrow" /></>}</button></div></section>}
+    {screen === "summary" && current && <section className="flow-wrap review-wrap"><button className="back-link" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}><Icon name="arrow-left" /> Back to the conversation</button><div className="flow-intro"><span className="overline">02 / YOUR THINKING, GATHERED</span><h1>Here’s what I<br /><em>heard in your words.</em></h1><p>Read it through. Change anything that doesn’t sound like you. This is your thinking, before it becomes a paper.</p></div><div className="summary-card"><div className="summary-card-top"><span><Icon name="spark" /> YOUR IDEAS, SO FAR</span><span className="edit-hint">EDIT FREELY</span></div><textarea className="summary-editor" value={current.summary} onChange={(e) => persist({ ...current, summary: e.target.value })} rows={Math.max(12, current.summary.split("\n").length + 2)} /><div className="summary-footer"><span>{current.answers.filter((a) => a.role === "you").length} thoughts from your conversation</span><button className="text-button" onClick={() => { setScreen("interview"); setCurrent({ ...current, status: "interview" }); }}>Add another thought <Icon name="arrow" /></button></div></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="review-bottom"><span className="privacy-note"><Icon name="check" /> The prompt includes your requirements, sources, and thoughts.</span><button className="primary-button" onClick={buildPrompt} disabled={!current.summary.trim()}>{<>Build my AI prompt <Icon name="arrow" /></>}</button></div></section>}
 
-    {screen === "draft" && current && <section className="draft-wrap"><div className="draft-top"><button className="back-link" onClick={openSummary}><Icon name="arrow-left" /> Your ideas</button><div className="draft-actions"><span className="word-count">{wordCount} WORDS</span><button className="secondary-button" onClick={() => void downloadDocx()} disabled={loading === "export"}>{loading === "export" ? "Preparing…" : <><Icon name="download" /> Download .docx</>}</button><button className="primary-button compact" onClick={() => { navigator.clipboard.writeText(current.paper).then(() => setNotice("Paper copied")); }}><Icon name="copy" /> Copy paper</button></div></div><div className="draft-heading"><span className="overline">03 / YOUR FIRST DRAFT</span><h1>{current.title || "Untitled assignment"}</h1><p>A local first draft to get you started. Check facts and citations before you use it.</p></div><div className="editor-card"><div className="editor-toolbar"><span><span className="editor-dot" /> SAVED IN THIS BROWSER</span><span>EDIT ANYTHING YOU LIKE</span></div><textarea className="paper-editor" value={current.paper} onChange={(e) => persist({ ...current, paper: e.target.value })} rows={30} aria-label="Edit your paper" /></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="draft-bottom"><button className="text-button" onClick={() => { setScreen("interview"); persist({ ...current, status: "interview" }); }}>Keep developing your ideas <Icon name="arrow" /></button><button className="secondary-button" onClick={() => window.print()}><Icon name="download" /> Print or save as PDF</button></div></section>}
+    {screen === "draft" && current && <section className="draft-wrap"><div className="draft-top"><button className="back-link" onClick={openSummary}><Icon name="arrow-left" /> Your ideas</button><div className="draft-actions"><span className="word-count">{current.paper.length.toLocaleString()} CHARACTERS</span><button className="secondary-button" onClick={downloadPrompt}><>Download .txt</></button><button className="primary-button compact" onClick={() => { void copyPrompt(); }}><Icon name="copy" /> Copy prompt</button></div></div><div className="draft-heading"><span className="overline">03 / YOUR AI PROMPT</span><h1>{current.title || "Untitled assignment"}</h1><p>Copy this prompt into your preferred AI in a separate tab. It includes your requirements, sources, and recorded thoughts.</p></div><div className="editor-card"><div className="editor-toolbar"><span><span className="editor-dot" /> SAVED IN THIS BROWSER</span><span>EDIT ANYTHING YOU LIKE</span></div><textarea className="paper-editor" value={current.paper} onChange={(e) => persist({ ...current, paper: e.target.value })} rows={30} aria-label="Edit your AI prompt" /></div>{error && <p className="error-note" role="alert">{error}</p>}<div className="draft-bottom"><button className="text-button" onClick={() => { setScreen("interview"); persist({ ...current, status: "interview" }); }}>Back to the conversation <Icon name="arrow" /></button></div></section>}
   </main>;
 }
 
