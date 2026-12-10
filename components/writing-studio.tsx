@@ -22,16 +22,16 @@ const friendlyError = (error: unknown) => error instanceof Error ? error.message
 
 function createWritingPrompt(assignment: Assignment) {
   const sources = assignment.files.length
-    ? assignment.files.map((file, index) => `SOURCE ${index + 1}: ${file.name}\\n${file.text}`).join("\\n\\n")
+    ? assignment.files.map((file, index) => `SOURCE ${index + 1}: ${file.name}\n${file.text}`).join("\n\n")
     : "No sources were provided.";
   const thoughts = [
-    assignment.notes.trim() ? `Starting notes:\\n${assignment.notes.trim()}` : "",
+    assignment.notes.trim() ? `Starting notes:\n${assignment.notes.trim()}` : "",
     assignment.summary.trim()
-      ? `My reviewed thoughts:\\n${assignment.summary.trim()}`
-      : assignment.answers.filter((answer) => answer.role === "you").map((answer, index) => `Recorded thought ${index + 1}:\\n${answer.text.trim()}`).join("\\n\\n"),
-  ].filter(Boolean).join("\\n\\n") || "No student thoughts were recorded.";
+      ? `My reviewed thoughts:\n${assignment.summary.trim()}`
+      : assignment.answers.filter((answer) => answer.role === "you").map((answer, index) => `Recorded thought ${index + 1}:\n${answer.text.trim()}`).join("\n\n"),
+  ].filter(Boolean).join("\n\n") || "No student thoughts were recorded.";
 
-  return `I am a college student working on the assignment below. Use my requirements, sources, and thoughts to help me create a complete first draft that I can review and revise.\\n\\nKeep my own ideas and perspective at the center. Follow the assignment requirements. Use the provided sources as evidence, but do not invent facts, quotations, page numbers, or citations. If something important is missing, mark it [NEEDS DETAIL] instead of making it up. Write clearly in a natural student voice.\\n\\nASSIGNMENT TITLE\\n${assignment.title.trim() || "Untitled assignment"}\\n\\nASSIGNMENT REQUIREMENTS\\n${assignment.instructions.trim() || "No requirements were provided."}\\n\\nSOURCES\\n${sources}\\n\\nMY RECORDED THOUGHTS\\n${thoughts}\\n\\nPlease create the first draft now. After the draft, add a short checklist showing how it follows the requirements and any [NEEDS DETAIL] items I should complete.`;
+  return `I am a college student working on the assignment below. Use my requirements, sources, and thoughts to help me create a complete first draft that I can review and revise.\n\nKeep my own ideas and perspective at the center. Follow the assignment requirements. Use the provided sources as evidence, but do not invent facts, quotations, page numbers, or citations. If something important is missing, mark it [NEEDS DETAIL] instead of making it up. Write clearly in a natural student voice.\n\nASSIGNMENT TITLE\n${assignment.title.trim() || "Untitled assignment"}\n\nASSIGNMENT REQUIREMENTS\n${assignment.instructions.trim() || "No requirements were provided."}\n\nSOURCES\n${sources}\n\nMY RECORDED THOUGHTS\n${thoughts}\n\nPlease create the first draft now. After the draft, add a short checklist showing how it follows the requirements and any [NEEDS DETAIL] items I should complete.`;
 }
 
 export function WritingStudio() {
